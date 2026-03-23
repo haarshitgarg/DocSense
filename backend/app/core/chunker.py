@@ -16,9 +16,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import fitz  # PyMuPDF
-import tiktoken
+from tokenizers import Tokenizer
 
-TOKENIZER = tiktoken.get_encoding("cl100k_base")
+# Use nomic-embed-text's own tokenizer so chunk token counts exactly match
+# what Ollama sees — avoids "input length exceeds context length" errors that
+# occur when using a mismatched tokenizer (e.g. tiktoken cl100k_base).
+TOKENIZER = Tokenizer.from_pretrained("nomic-ai/nomic-embed-text-v1.5")
 MAX_TOKENS = 800
 WINDOW_TOKENS = 512
 OVERLAP_TOKENS = 64
@@ -32,11 +35,11 @@ class Chunk:
 
     @property
     def token_count(self) -> int:
-        return len(TOKENIZER.encode(self.text))
+        return len(TOKENIZER.encode(self.text).ids)
 
 
 def _token_count(text: str) -> int:
-    return len(TOKENIZER.encode(text))
+    return len(TOKENIZER.encode(text).ids)
 
 
 def _slug(filename: str) -> str:
