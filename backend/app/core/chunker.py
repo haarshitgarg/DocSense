@@ -206,7 +206,7 @@ def _window_chunks(
     start_index: int = 0,
 ) -> list[Chunk]:
     """Sliding window over prose text, respecting token limits."""
-    tokens = TOKENIZER.encode(text)
+    tokens = TOKENIZER.encode(text).ids
     if not tokens:
         return []
 
