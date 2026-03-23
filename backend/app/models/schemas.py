@@ -17,7 +17,7 @@ class QueryRequest(BaseModel):
     query: str
     doc_id: str | None = None
     n_results: int = 6
-    stream: bool = True
+    context: str | None = None  # optional buffer selection from Neovim
 
 
 class SourceChunk(BaseModel):

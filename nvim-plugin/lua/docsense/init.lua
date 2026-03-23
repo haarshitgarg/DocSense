@@ -24,7 +24,7 @@ function M.setup(opts)
     end
     local selected_text = table.concat(lines, "\n")
 
-    -- Open UI and pre-fill context; user still types their question
+    -- Open UI with selection as context; user still types their question
     ui.open({ context = selected_text })
   end, { desc = "DocSense: query with selection as context", noremap = true, silent = true })
 

@@ -1,10 +1,19 @@
-"""Claude API streaming generator."""
+"""
+Generation via the claude CLI subprocess.
+
+Pattern:
+  1. Write an empty temp file — Claude will write its answer here.
+  2. Build the full prompt: system rules + XML context chunks + temp file path + MustObey.
+  3. Pipe the prompt to:  claude --dangerously-skip-permissions --model <model> --print
+  4. On exit 0, read the temp file as the answer.
+  5. Clean up the temp file.
+"""
 
 from __future__ import annotations
 
-from typing import AsyncIterator
-
-import anthropic
+import asyncio
+import tempfile
+from pathlib import Path
 
 from app.config import settings
 from app.models.schemas import SourceChunk
@@ -13,51 +22,52 @@ SYSTEM_PROMPT = """You are a precise technical assistant for hardware documentat
 
 Rules:
 1. Answer ONLY from the provided context. If the answer is not in the context, say explicitly: "This information is not in the provided documentation."
-2. Use [N] citation notation where N corresponds to the source number listed below the context.
+2. Use [N] citation notation where N corresponds to the <Chunk> number in the context (1-indexed).
 3. Never hallucinate or guess: pin counts, register addresses, timing values, bit widths, or opcode encodings must come verbatim from the context.
 4. For register bit fields, preserve exact bit positions. For instruction encodings, preserve exact mnemonics.
 5. Be concise but complete. Use markdown formatting where appropriate (tables, code blocks).
 """
 
 
-def _build_context(sources: list[SourceChunk]) -> str:
-    parts = []
+def _build_context_xml(sources: list[SourceChunk]) -> str:
+    parts = ["<Context>"]
     for i, src in enumerate(sources, start=1):
-        header = f"[{i}] {src.filename} p.{src.page}"
+        attr = f'n="{i}" source="{src.filename} p.{src.page}'
         if src.section:
-            header += f" — {src.section}"
-        parts.append(f"{header}\n{src.text_preview}")
-    return "\n\n---\n\n".join(parts)
+            attr += f" \u00a7{src.section}"
+        attr += '"'
+        parts.append(f"<Chunk {attr}>")
+        parts.append(src.text_preview)
+        parts.append("</Chunk>")
+    parts.append("</Context>")
+    return "\n".join(parts)
 
 
-async def stream_answer(
+def _build_prompt(
     query: str,
     sources: list[SourceChunk],
+    tmppath: str,
     context_text: str | None = None,
-) -> AsyncIterator[str]:
-    """
-    Yield answer tokens from Claude.
-    `context_text` is optional extra context (e.g. selected code from Neovim buffer).
-    """
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+) -> str:
+    context_xml = _build_context_xml(sources)
 
-    doc_context = _build_context(sources)
-
-    user_parts = [f"Context from documentation:\n\n{doc_context}"]
+    extra = ""
     if context_text:
-        user_parts.append(f"Additional context from my code/buffer:\n```\n{context_text}\n```")
-    user_parts.append(f"Question: {query}")
+        extra = f"\n<BufferContext>\n{context_text}\n</BufferContext>\n"
 
-    user_message = "\n\n".join(user_parts)
+    return f"""{SYSTEM_PROMPT}
 
-    async with client.messages.stream(
-        model=settings.claude_model,
-        max_tokens=2048,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_message}],
-    ) as stream:
-        async for text in stream.text_stream:
-            yield text
+{context_xml}{extra}
+
+<TEMP_FILE>{tmppath}</TEMP_FILE>
+<MustObey>
+Write your full response to TEMP_FILE and nowhere else.
+Do not produce any conversational output.
+After writing TEMP_FILE once, you are done.
+</MustObey>
+
+Question: {query}
+"""
 
 
 async def get_answer(
@@ -65,8 +75,34 @@ async def get_answer(
     sources: list[SourceChunk],
     context_text: str | None = None,
 ) -> str:
-    """Non-streaming version — returns full answer string."""
-    parts = []
-    async for token in stream_answer(query, sources, context_text):
-        parts.append(token)
-    return "".join(parts)
+    """Run claude CLI, wait for exit, return the answer from the temp file."""
+    # Create the temp file that Claude will write into
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
+        tmppath = f.name
+
+    try:
+        prompt = _build_prompt(query, sources, tmppath, context_text)
+
+        proc = await asyncio.create_subprocess_exec(
+            "claude",
+            "--dangerously-skip-permissions",
+            "--model", settings.claude_model,
+            "--print",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate(input=prompt.encode())
+
+        if proc.returncode != 0:
+            err = stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"claude CLI exited {proc.returncode}: {err}")
+
+        answer = Path(tmppath).read_text(encoding="utf-8").strip()
+        if not answer:
+            raise RuntimeError("claude CLI wrote nothing to the temp file")
+
+        return answer
+
+    finally:
+        Path(tmppath).unlink(missing_ok=True)
