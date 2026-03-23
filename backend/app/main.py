@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -5,15 +6,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import health, ingest, query
 
+# Route all docsense.* loggers through uvicorn's handler so they appear
+# in the terminal exactly like uvicorn's own INFO lines.
+_uvicorn_handler = logging.getLogger("uvicorn").handlers
+logging.getLogger("docsense").setLevel(logging.DEBUG)
+for _h in _uvicorn_handler:
+    logging.getLogger("docsense").addHandler(_h)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup checks — log warnings but don't block startup
+    logger = logging.getLogger("docsense")
     from app.core.embedder import OllamaEmbedder
     from app.core.retriever import Retriever
-    import logging
 
-    logger = logging.getLogger("docsense")
     if not Retriever().ping():
         logger.warning("ChromaDB not reachable — check docker-compose")
     if not OllamaEmbedder().ping():
