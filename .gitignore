@@ -19,3 +19,6 @@ backend/tests/fixtures/*.pdf
 
 # OS
 .DS_Store
+
+# files for 99
+tmp/
