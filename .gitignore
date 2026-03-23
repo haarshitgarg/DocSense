@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+
+# Env
+.env
+
+# ChromaDB data (Docker volume)
+chroma_data/
+
+# Test fixtures (don't commit PDFs)
+backend/tests/fixtures/*.pdf
+
+# OS
+.DS_Store
