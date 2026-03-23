@@ -10,7 +10,7 @@ from app.config import settings
 
 class OllamaEmbedder:
     def __init__(self) -> None:
-        self._client = ollama.Client(host=settings.ollama_host)
+        self._client = ollama.Client(host=settings.ollama_host, timeout=300)
         self.model = settings.embed_model
 
     def embed_one(self, text: str) -> list[float]:
