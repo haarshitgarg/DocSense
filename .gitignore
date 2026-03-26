@@ -22,3 +22,4 @@ backend/tests/fixtures/*.pdf
 
 # files for 99
 tmp/
+.mcp.json
