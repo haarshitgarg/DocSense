@@ -1,19 +1,6 @@
 # DocSense
 
-Local RAG system for hardware datasheets integrated into Neovim. Ask questions about MCU datasheets, ISA specs, and application notes while coding — get grounded answers with exact page references.
-
-## How it works
-
-```
-PDF → chunk (PyMuPDF) → embed (Ollama nomic-embed-text) → ChromaDB
-                                                               ↓
-Neovim  ←─── answer + sources ←─── claude CLI ←─── retrieved chunks
-```
-
-- **Embeddings**: one-time per PDF, runs locally via Ollama (CPU)
-- **Generation**: `claude` CLI subprocess — no API key management
-- **Vector store**: ChromaDB in Docker server mode (shared, multi-user ready)
-- **Neovim UI**: 3-pane floating window — query / answer / sources
+Local RAG system for hardware datasheets, exposed as an MCP server for Claude Code. Ingest MCU datasheets, ISA specs, and application notes once — Claude Code can search them in any project.
 
 ---
 
@@ -21,10 +8,9 @@ Neovim  ←─── answer + sources ←─── claude CLI ←─── retri
 
 | Tool | Purpose | Install |
 |---|---|---|
-| Docker | ChromaDB server | [docker.com](https://docker.com) |
-| Ollama | Local embeddings | `sudo pacman -S ollama` |
-| Claude Code CLI | Generation (`claude` command) | already installed |
-| Python 3.11+ | Backend | system |
+| Docker | ChromaDB vector store | [docker.com](https://docker.com) |
+| Ollama | Local embeddings (CPU, no GPU needed) | `sudo pacman -S ollama` |
+| Claude Code | MCP client | already installed |
 
 ---
 
@@ -39,165 +25,140 @@ ollama pull nomic-embed-text
 ### 2. Configure environment
 
 ```bash
-cd ~/Documents/vibecoding/DocSense
 cp .env.example backend/.env
 # Edit backend/.env if your ports differ from defaults
 ```
 
-### 3. Start services
+### 3. Start ChromaDB
 
-**Option A — convenience script (recommended for dev):**
-```bash
-./start.sh
-```
-
-**Option B — systemd user service (auto-start on login):**
-```bash
-# First run start.sh once so Docker pulls the ChromaDB image
-./start.sh --once
-
-# Then install the systemd service
-cp systemd/docsense-backend.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now docsense-backend
-```
-
-**Option C — manual:**
 ```bash
 docker compose up -d
-cd backend && source .venv/bin/activate
-uvicorn app.main:app --port 8000 --reload
 ```
 
-### 4. Verify
+ChromaDB persists vector data to `./chroma_data/`.
+
+### 4. Install Python dependencies
 
 ```bash
-curl http://localhost:8000/health
-# {"status":"ok","chroma":"ok","ollama":"ok"}
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-### 5. Register the Neovim plugin
+### 5. Register the MCP server globally
 
-```bash
-ln -s ~/Documents/vibecoding/DocSense/nvim-plugin/docsense.lua \
-      ~/.config/nvim/lua/plugins/docsense.lua
-```
+The MCP config is already written to `~/.claude/mcp.json` — Claude Code picks it up in every project automatically. No per-project setup needed.
 
-Then in Neovim: `:Lazy sync`
+If you move the repo, update the paths in `~/.claude/mcp.json`.
 
 ---
 
-## Ingest PDFs
+## Usage
 
-```bash
-# Ingest a whole directory (shows live progress)
-python backend/scripts/ingest_dir.py /path/to/datasheets/
+With ChromaDB and Ollama running, Claude Code has access to three tools:
 
-# Or from Neovim: <leader>di → enter PDF path → Enter
-```
-
-Progress is streamed live — no silent waiting, no timeouts.
-
----
-
-## Neovim Usage
-
-| Key | Action |
+| Tool | What it does |
 |---|---|
-| `<leader>dq` | Open query window |
-| `<leader>dq` (visual) | Open query with selected code as context |
-| `<leader>di` | Ingest a PDF |
-| `<leader>dl` | List ingested documents |
+| `search_hardware_docs` | Semantic search — returns numbered chunks you can cite |
+| `list_ingested_docs` | Shows all indexed documents with doc_ids and chunk counts |
+| `ingest_pdf` | Runs the full chunk → embed → store pipeline on a PDF |
 
-**In the query window:**
-
-| Key | Action |
-|---|---|
-| `<Enter>` | Submit query |
-| `q` / `<Esc>` | Close |
-| `<Enter>` on a source line | Open PDF at that exact page |
-
----
-
-## Query window layout
+Just ask naturally — Claude Code decides when to reach for the tools:
 
 ```
-┌────────────────────────────────────────┐
-│           DocSense — Query             │
-├────────────────────────────────────────┤
-│                                        │
-│  Answer renders here (markdown)        │
-│                                        │
-├────────────────────────────────────────┤
-│ Sources                                │
-│ [1] stm32f4.pdf  p.247  §23.6 ADC     │
-│ [2] stm32f4.pdf  p.103  §12.2 Clocks  │
-│  <Enter> to open PDF at page           │
-└────────────────────────────────────────┘
+"What are the SPI clock prescaler options for the STM32F4?"
+"Ingest /home/user/datasheets/rp2040_datasheet.pdf"
+"Which docs do you have indexed?"
 ```
 
-PDF viewer dispatch order: `evince --page-label` → `zathura` → `xdg-open` → text buffer fallback.
+### Ingest from command line
 
----
+For bulk ingestion of many PDFs, ask Claude Code to call `ingest_pdf` in a loop,
+or write a small shell loop yourself:
 
-## Project structure
-
-```
-DocSense/
-├── start.sh                         # start ChromaDB + backend together
-├── docker-compose.yml               # ChromaDB server (port 8001)
-├── .env.example                     # environment variable reference
-├── systemd/
-│   └── docsense-backend.service     # systemd user service
-├── backend/
-│   ├── app/
-│   │   ├── main.py                  # FastAPI app
-│   │   ├── config.py                # settings from .env
-│   │   ├── api/
-│   │   │   ├── health.py            # GET /health
-│   │   │   ├── ingest.py            # POST /ingest (SSE progress stream)
-│   │   │   └── query.py             # POST /query
-│   │   └── core/
-│   │       ├── chunker.py           # hardware-doc PDF chunker
-│   │       ├── embedder.py          # Ollama nomic-embed-text
-│   │       ├── retriever.py         # ChromaDB client
-│   │       └── generator.py        # claude CLI subprocess
-│   └── scripts/
-│       └── ingest_dir.py            # batch ingest CLI
-└── nvim-plugin/
-    ├── docsense.lua                 # lazy.nvim plugin spec
-    └── lua/docsense/
-        ├── init.lua                 # keymaps + commands
-        ├── ui.lua                   # floating window
-        ├── client.lua               # HTTP client
-        ├── ingest.lua               # ingest + progress notifications
-        └── pdfopen.lua              # PDF viewer dispatch
-```
-
----
-
-## API reference
-
-```
-GET  /health                         → {status, chroma, ollama}
-GET  /ingest/documents               → {documents: [...]}
-POST /ingest                         → SSE stream (progress → done)
-     {filepath, doc_id?, force?}
-DELETE /documents/{doc_id}           → {deleted_chunks}
-POST /query                          → {answer, sources}
-     {query, doc_id?, n_results?, context?}
+```bash
+for f in /path/to/datasheets/*.pdf; do
+  claude -p "Use docsense to ingest $f" --no-interactive
+done
 ```
 
 ---
 
 ## Chunking strategy
 
-Hardware docs get special treatment:
+Hardware docs need special treatment — register maps and lookup tables must not be split mid-row.
 
-| Chunk type | Method |
-|---|---|
-| Prose | 512-token sliding window, 64-token overlap |
-| Register table | Whole table atomic (never split mid-row) |
-| Section heading | Heading + first paragraph as a standalone chunk |
+| Chunk type | Method | Token limit |
+|---|---|---|
+| `prose` | 512-token sliding window, 64-token overlap | 800 |
+| `register_table` | Whole table atomic (row-boundary splits only) | 800 |
+| `section_summary` | Heading + first paragraph as one chunk | 800 |
 
-Heading hierarchy is detected from PyMuPDF font sizes — no LLM needed. Token counting uses nomic-embed-text's own tokenizer to avoid context-length mismatches.
+Heading hierarchy is detected from PyMuPDF font-size analysis — no LLM needed at ingest time. Token counting uses nomic-embed-text's own tokenizer (`nomic-ai/nomic-embed-text-v1.5`) to avoid context-length mismatches at query time.
+
+Per-chunk metadata stored in ChromaDB:
+
+```python
+{
+    "doc_id":      str,   # filename slug — used to filter searches to one doc
+    "filename":    str,
+    "filepath":    str,   # absolute path of the source PDF
+    "page":        int,   # 1-indexed page number
+    "section":     str,   # "Ch > Sec > Subsec" from heading stack
+    "chunk_type":  str,   # prose | register_table | section_summary
+    "chunk_index": int,
+    "token_count": int,
+}
+```
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│                  Claude Code                    │
+│          (any repo, any project)                │
+└────────────────────┬────────────────────────────┘
+                     │ MCP stdio (JSON-RPC)
+                     ▼
+┌─────────────────────────────────────────────────┐
+│           backend/mcp_server.py                 │
+│                                                 │
+│  search_hardware_docs(query, n_results, doc_id) │
+│  list_ingested_docs()                           │
+│  ingest_pdf(filepath, doc_id, force)            │
+└──────┬──────────────┬──────────────┬────────────┘
+       │              │              │
+       ▼              ▼              ▼
+  chunker.py     embedder.py    retriever.py
+  (PyMuPDF)      (Ollama        (ChromaDB
+  PDF → chunks   nomic-embed)   HttpClient)
+                      │              │
+                      ▼              ▼
+               ┌──────────┐  ┌──────────────┐
+               │  Ollama  │  │   ChromaDB   │
+               │  :11434  │  │   :8001      │
+               │  (local) │  │  (Docker)    │
+               └──────────┘  └──────────────┘
+```
+
+**Query flow:**
+1. Claude Code calls `search_hardware_docs(query)`
+2. MCP server embeds the query via Ollama → 384-dim vector
+3. ChromaDB returns top-k chunks (cosine similarity)
+4. MCP server formats chunks as a numbered citation block
+5. Claude Code reads the chunks and synthesises the answer
+
+**Ingest flow:**
+1. Claude Code calls `ingest_pdf(filepath)`
+2. PyMuPDF extracts text; chunker splits into typed chunks with metadata
+3. Ollama embeds each chunk concurrently (4 workers, progress logged to stderr)
+4. Embeddings + metadata upserted into ChromaDB in batches of 1000
+
+**Key design choices:**
+- Claude Code is the LLM — the MCP server only retrieves, never generates
+- Embeddings run fully locally on CPU (Ollama + nomic-embed-text, 274 MB)
+- One ChromaDB collection (`docsense_chunks`) with `doc_id` metadata filtering for per-document search
+- MCP server registered globally in `~/.claude/mcp.json` — available in every project
