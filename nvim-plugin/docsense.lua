@@ -16,6 +16,7 @@ return {
         pdf_viewer = "auto", -- auto | evince | zathura | xdg-open | text
         keymap = {
           query = "<leader>dq",
+          results = "<leader>dr",
           ingest = "<leader>di",
           list_docs = "<leader>dl",
         },

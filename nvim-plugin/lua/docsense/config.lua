@@ -7,6 +7,7 @@ M.defaults = {
   pdf_viewer = "auto",
   keymap = {
     query = "<leader>dq",
+    results = "<leader>dr",
     ingest = "<leader>di",
     list_docs = "<leader>dl",
   },
